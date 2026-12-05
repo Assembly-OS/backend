@@ -220,3 +220,36 @@ test("approverOf falls back to the author", () => {
     SECOND,
   );
 });
+
+test("the author reopens finished work, which goes back as returned", () => {
+  assert.deepEqual(authorizeTransition("reopen", task("BAJARILDI"), AUTHOR), {
+    ok: true,
+    to: "QAYTARILDI",
+    event: "QAYTA_OCHILDI",
+    actor: "author",
+  });
+});
+
+test("only the approver reopens, and only finished work", () => {
+  assert.deepEqual(authorizeTransition("reopen", task("BAJARILDI"), ASSIGNEE), {
+    ok: false,
+    error: "FORBIDDEN",
+  });
+  assert.deepEqual(authorizeTransition("reopen", task("BAJARILDI"), STRANGER), {
+    ok: false,
+    error: "FORBIDDEN",
+  });
+  assert.deepEqual(authorizeTransition("reopen", task("TEKSHIRUVDA"), AUTHOR), {
+    ok: false,
+    error: "BAD_STATE",
+  });
+  assert.deepEqual(authorizeTransition("reopen", task("RAD_ETILDI"), AUTHOR), {
+    ok: false,
+    error: "BAD_STATE",
+  });
+});
+
+test("a reopen needs its reason", () => {
+  assert.equal(missingText("reopen", ""), "REASON_REQUIRED");
+  assert.equal(missingText("reopen", "the totals are still missing"), null);
+});

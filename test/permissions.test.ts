@@ -61,3 +61,50 @@ test("the global AI view is a grant for department heads, never a role default",
   assert.equal(reach(person("RAIS"), "globalAi"), "yes");
   assert.equal(may(person("ISHCHI"), "globalAi"), false);
 });
+
+/* -------------------------------------------------------------------- */
+/* The management coordinator                                           */
+/* -------------------------------------------------------------------- */
+
+import { overseesWork, seesEverything } from "../src/lib/permissions.ts";
+import { canManageStaff } from "../src/lib/oversight.ts";
+import { crmRole } from "../src/lib/crm-access.ts";
+import { canSubmitToAi } from "../src/lib/agents/access.ts";
+
+const ASSISTANT = person("BOLIM_RAHBARI", "muslimbek.komiljonov");
+const COORDINATOR = person("KOORDINATOR", "coordinator");
+
+test("the coordinator has the assistant's reach over work, row by row", () => {
+  // Every capability but staff administration reaches exactly as far as it
+  // does for the assistant, who reads the chairman's column.
+  for (const capability of CAPABILITIES) {
+    if (capability === "manageStaff") continue;
+    assert.equal(reach(COORDINATOR, capability), reach(ASSISTANT, capability), capability);
+  }
+  assert.ok(overseesWork(COORDINATOR));
+  assert.ok(overseesWork(ASSISTANT));
+  assert.ok(isManager("KOORDINATOR"));
+  assert.ok(receivesTasks("KOORDINATOR"));
+  assert.ok(canSubmitToAi(COORDINATOR as never));
+});
+
+test("the coordinator is not given administration", () => {
+  assert.equal(may(COORDINATOR, "manageStaff"), false);
+  assert.equal(seesEverything(COORDINATOR), false);
+  // `canManageStaff` (staff API) and the settings routes read seesEverything.
+  assert.equal(canManageStaff(COORDINATOR as never), false);
+  assert.equal(crmRole(COORDINATOR), "manager");
+});
+
+test("the assistant keeps everything he had", () => {
+  assert.equal(columnFor(ASSISTANT), "RAIS");
+  assert.ok(seesEverything(ASSISTANT));
+  assert.equal(may(ASSISTANT, "manageStaff"), true);
+  assert.equal(crmRole(ASSISTANT), "admin");
+});
+
+test("ordinary staff and heads do not oversee the Assembly's work", () => {
+  for (const role of ["ISHCHI", "BOLIM_RAHBARI", "KLASTER_RAHBARI", "LOYIHA_RAHBARI", "AI_LAB"] as const)
+    assert.equal(overseesWork(person(role)), false, role);
+  assert.equal(may(person("ISHCHI"), "assignTasks"), false);
+});

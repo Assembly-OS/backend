@@ -3,7 +3,7 @@ import { projectScope, type Viewer } from "./project-visibility";
 import { doneSql, openSql, overdueSql, silentSql } from "./metrics";
 import { stuckCompanies, today, type CompanyRow } from "./crm";
 import { missingPassport, type Phase } from "./project-passport";
-import { seesEverything } from "./permissions";
+import { overseesWork } from "./permissions";
 import { DEPARTMENTS } from "./types";
 import { signalSettings, stageLimits, tierSettings } from "./settings";
 import {
@@ -188,7 +188,7 @@ export async function signals(viewer: Viewer, health?: ProjectHealth[]): Promise
   const signal = await signalSettings();
   const rows = health ?? (await projectHealth(viewer, { signal, tiers: await tierSettings() }));
   const live = rows.filter((row) => row.live);
-  const everything = seesEverything(viewer);
+  const everything = overseesWork(viewer);
   const scope = projectScope(viewer);
   // Task-based signals: the Assembly's whole work for the chairman's side,
   // the viewer's projects' work for a manager.

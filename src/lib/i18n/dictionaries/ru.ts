@@ -803,6 +803,13 @@ const ru: Dictionary = {
   /* --- Faylni yozuvdan olib tashlash --------------------------------- */
 
   "thread.detachFile": "Удалить файл",
+  // Management coordinator
+  "role.KOORDINATOR": "Координатор управления",
+  "perm.col.KOORD": "Координатор",
+  "event.QAYTA_OCHILDI": "Открыто заново",
+  "event.QAYTA_TAYINLANDI": "Передано другому исполнителю",
+  "event.TAHRIRLANDI": "Условия изменены",
+  "event.MUDDAT_OZGARDI": "Срок изменён",
 };
 
 export default ru;

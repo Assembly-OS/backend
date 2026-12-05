@@ -3,7 +3,7 @@ import { get, now, tx } from "@/lib/pg";
 import { currentUser } from "@/lib/session";
 import { publish } from "@/lib/events";
 import { notifyBot } from "@/lib/notify-bot";
-import { notify } from "@/lib/notifications";
+import { notify, notifyTaskEvent, type TaskEventVerb } from "@/lib/notifications";
 import { authorizeTransition, missingText, STAGE_STARTED } from "@/lib/task-machine";
 import { MAX_BYTES, safeName, store } from "@/lib/uploads";
 import { str } from "@/lib/validate";
@@ -108,6 +108,7 @@ export async function POST(
    * mirroring its stage — and a failure between them would leave the card
    * showing one person while the buttons authorise another.
    */
+  let eventId = 0;
   const handover = await tx<Handover | null>(async (q) => {
     if (decision.advance) {
       // Approving the middle of a chain: close this turn, open the next one,
@@ -230,6 +231,12 @@ export async function POST(
       stageSets.push("closed_at = ?");
       stageValues.push(stamp);
     }
+    if (action === "reopen") {
+      // Back on the holder's desk as returned work: no longer closed, and the
+      // result stays where it is — the reason says what is still missing.
+      sets.push("closed_at = NULL", "submitted_at = NULL");
+      stageSets.push("closed_at = NULL", "submitted_at = NULL");
+    }
     if (action === "return") {
       sets.push("submitted_at = NULL");
       stageSets.push("submitted_at = NULL");
@@ -244,7 +251,7 @@ export async function POST(
       ...stageValues,
     );
 
-    await q.run(
+    eventId = await q.insert(
       "INSERT INTO task_events (task_id, user_id, action, comment, created_at, stage_position) VALUES (?,?,?,?,?,?)",
       taskId,
       user.id,
@@ -315,6 +322,30 @@ export async function POST(
   // The reason travels with it. "Rejected" prompts a phone call; "rejected —
   // I have no access to that data" is something the author can act on without
   // one.
+  // Handed in: the approver hears it. Approved, returned or reopened: the
+  // holder does — the reason travels with a return, so the rework starts from
+  // what the reviewer wrote rather than from a phone call.
+  const verb: Partial<Record<string, TaskEventVerb>> = {
+    submit: "submitted",
+    approve: "approved",
+    return: "returned",
+    reopen: "reopened",
+  };
+  const said = verb[action ?? ""];
+  const hearer =
+    said === "submitted" ? task.reviewer_user_id ?? task.from_user_id : task.to_user_id;
+  // Nobody is told about what they did themselves — work assigned to oneself.
+  if (said && eventId && hearer !== user.id) {
+    await notifyTaskEvent({
+      userId: hearer,
+      verb: said,
+      task,
+      actorName: user.full_name,
+      detail: text,
+      eventId,
+    });
+  }
+
   if (action === "reject") {
     const refusal = text ? `: ${text}` : "";
     await notify({

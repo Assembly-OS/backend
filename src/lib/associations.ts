@@ -359,7 +359,7 @@ export async function importAssociations(
 export async function responsibleOptions(): Promise<{ id: number; full_name: string; department: Department | null }[]> {
   return await all(
     `SELECT id, full_name, department FROM users
-      WHERE is_active = 1 AND role IN ('RAIS','KLASTER_RAHBARI','BOLIM_RAHBARI','LOYIHA_RAHBARI','AI_LAB','ISHCHI')
+      WHERE is_active = 1 AND role IN ('RAIS','KOORDINATOR','KLASTER_RAHBARI','BOLIM_RAHBARI','LOYIHA_RAHBARI','AI_LAB','ISHCHI')
       ORDER BY full_name`,
   );
 }

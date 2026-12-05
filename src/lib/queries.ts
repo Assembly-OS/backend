@@ -3,11 +3,12 @@ import {
   doneSql,
   openSql,
   overdueSql,
+  rejectedSql,
   silentSql,
   statusList,
   CLOSED_STATUSES,
 } from "./metrics";
-import { seesEverything } from "./oversight";
+import { overseesWork } from "./oversight";
 import { projectScope, type Viewer } from "./project-visibility";
 import { EXTERNAL_ROLES, isExternal, isManager } from "./types";
 import type {
@@ -30,7 +31,7 @@ import type {
  */
 const RETURN_COMMENT = `
   (SELECT e.comment FROM task_events e
-    WHERE e.task_id = t.id AND e.action = 'QAYTARILDI'
+    WHERE e.task_id = t.id AND e.action IN ('QAYTARILDI', 'QAYTA_OCHILDI')
       AND e.comment IS NOT NULL
       AND e.id > COALESCE((SELECT MAX(e2.id) FROM task_events e2
                             WHERE e2.task_id = t.id AND e2.action = 'TOPSHIRILDI'), 0)
@@ -102,6 +103,189 @@ export async function executeTasks(userId: number): Promise<TaskRow[]> {
      ORDER BY t.created_at DESC, t.id DESC`,
     userId,
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* The whole Assembly's work, for those who oversee it                 */
+/* ------------------------------------------------------------------ */
+
+/** Filters the organisation's task list understands. */
+export const ORG_BUCKETS = [
+  "open",
+  "review",
+  "returned",
+  "overdue",
+  "silent",
+  "done",
+  "rejected",
+] as const;
+export type OrgBucket = (typeof ORG_BUCKETS)[number];
+
+// The card list shows twelve before a "show more" of its own; a page of the
+// same size keeps one pager on screen, not two.
+export const ORG_PAGE = 12;
+
+export interface OrgTaskFilter {
+  /** A department code, `NONE` for work with no department, or all. */
+  department?: string | null;
+  bucket?: OrgBucket | null;
+  /** Matches the code, the title, or either person's name. */
+  q?: string | null;
+  page?: number;
+}
+
+/**
+ * Every assignment in the Assembly, filtered and paged — the list behind
+ * "who has done what" for the chairman's side and the management coordinator.
+ *
+ * The caller checks `overseesWork`; this function does not, because it is a
+ * query and not a door. The buckets are the same SQL the counters use
+ * (`openSql`, `overdueSql`, `silentSql`…), so a number on the dashboard and
+ * the length of the list it opens cannot disagree.
+ */
+export async function orgTasks(
+  filter: OrgTaskFilter,
+): Promise<{ rows: TaskRow[]; total: number }> {
+  const where: string[] = [];
+  const params: (string | number)[] = [];
+  if (filter.department === "NONE") where.push("t.to_department IS NULL");
+  else if (filter.department) {
+    where.push("t.to_department = ?");
+    params.push(filter.department);
+  }
+  switch (filter.bucket) {
+    case "open":
+      where.push(openSql("t"));
+      break;
+    case "review":
+      where.push("t.status = 'TEKSHIRUVDA'");
+      break;
+    case "returned":
+      where.push("t.status = 'QAYTARILDI'");
+      break;
+    case "overdue":
+      where.push(overdueSql("t"));
+      params.push(todayUtc());
+      break;
+    case "silent":
+      where.push(silentSql("t"));
+      break;
+    case "done":
+      where.push(doneSql("t"));
+      break;
+    case "rejected":
+      where.push(rejectedSql("t"));
+      break;
+  }
+  const q = filter.q?.trim();
+  if (q) {
+    where.push(
+      "(t.code ILIKE ? OR t.title ILIKE ? OR uf.full_name ILIKE ? OR ut.full_name ILIKE ?)",
+    );
+    const like = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+    params.push(like, like, like, like);
+  }
+  const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const page = Math.max(1, Math.floor(filter.page ?? 1));
+
+  const total = await get<{ n: string }>(
+    `SELECT COUNT(*) AS n FROM tasks t
+       JOIN users uf ON uf.id = t.from_user_id
+       JOIN users ut ON ut.id = t.to_user_id
+     ${clause}`,
+    ...params,
+  );
+  const rows = await all<TaskRow>(
+    `${TASK_SELECT} ${clause}
+     ORDER BY t.created_at DESC, t.id DESC
+     LIMIT ${ORG_PAGE} OFFSET ${(page - 1) * ORG_PAGE}`,
+    ...params,
+  );
+  return { rows, total: Number(total?.n ?? 0) };
+}
+
+/** One person's load, for the organisation overview. */
+export interface WorkloadRow {
+  id: number;
+  full_name: string;
+  login: string;
+  role: Role;
+  department: string | null;
+  position: string | null;
+  open: number;
+  overdue: number;
+  review: number;
+  done: number;
+}
+
+/**
+ * Who carries what: every member of staff who takes work, with their open,
+ * overdue, handed-in and finished counts. Ordered by what most needs a look —
+ * overdue first, then the heaviest load.
+ */
+export async function workload(): Promise<WorkloadRow[]> {
+  const day = todayUtc();
+  const rows = await all<WorkloadRow>(
+    `SELECT u.id, u.full_name, u.login, u.role, u.department, u.position,
+            (SELECT COUNT(*) FROM tasks t WHERE t.to_user_id = u.id AND ${openSql("t")}) AS open,
+            (SELECT COUNT(*) FROM tasks t WHERE t.to_user_id = u.id AND ${overdueSql("t")}) AS overdue,
+            (SELECT COUNT(*) FROM tasks t WHERE t.to_user_id = u.id AND t.status = 'TEKSHIRUVDA') AS review,
+            (SELECT COUNT(*) FROM task_stages s WHERE s.to_user_id = u.id AND ${doneSql("s")}) AS done
+       FROM users u
+      WHERE u.is_active = 1 AND u.role NOT IN (${TAKES_NO_WORK})
+      ORDER BY overdue DESC, open DESC, u.full_name`,
+    day,
+  );
+  return rows.map((row) => ({
+    ...row,
+    open: Number(row.open),
+    overdue: Number(row.overdue),
+    review: Number(row.review),
+    done: Number(row.done),
+  }));
+}
+
+/** The coordinator's own desk: what she handed out, by where it stands. */
+export interface DeskCounts {
+  created: number;
+  toMe: number;
+  pendingReview: number;
+  approved: number;
+  returned: number;
+  rejected: number;
+  overdue: number;
+}
+
+export async function deskCounts(userId: number): Promise<DeskCounts> {
+  const row = await get<Record<keyof DeskCounts, string>>(
+    `SELECT
+       (SELECT COUNT(*) FROM tasks WHERE from_user_id = ?) AS created,
+       (SELECT COUNT(*) FROM tasks WHERE to_user_id = ? AND ${openSql()}) AS "toMe",
+       (SELECT COUNT(*) FROM tasks WHERE COALESCE(reviewer_user_id, from_user_id) = ?
+          AND status = 'TEKSHIRUVDA') AS "pendingReview",
+       (SELECT COUNT(*) FROM tasks WHERE from_user_id = ? AND ${doneSql()}) AS approved,
+       (SELECT COUNT(*) FROM tasks WHERE from_user_id = ? AND status = 'QAYTARILDI') AS returned,
+       (SELECT COUNT(*) FROM tasks WHERE from_user_id = ? AND ${rejectedSql()}) AS rejected,
+       (SELECT COUNT(*) FROM tasks WHERE from_user_id = ? AND ${overdueSql()}) AS overdue`,
+    userId,
+    userId,
+    userId,
+    userId,
+    userId,
+    userId,
+    userId,
+    todayUtc(),
+  );
+  const n = (key: keyof DeskCounts) => Number(row?.[key] ?? 0);
+  return {
+    created: n("created"),
+    toMe: n("toMe"),
+    pendingReview: n("pendingReview"),
+    approved: n("approved"),
+    returned: n("returned"),
+    rejected: n("rejected"),
+    overdue: n("overdue"),
+  };
 }
 
 /** «Topshiriq berish» — everything I handed out. */
@@ -292,7 +476,8 @@ export async function assignableUsers(user: User): Promise<User[]> {
   // Nor may anyone outside the Assembly be handed work, nor hand it out
   // (TZ 4.3): their part is a project's status or an association's meetings.
   if (isExternal(user.role)) return [];
-  if (seesEverything(user)) {
+  // The management coordinator has the same reach for placing work.
+  if (overseesWork(user)) {
     return await all<User>(
       `SELECT * FROM users WHERE is_active = 1 AND role NOT IN (${TAKES_NO_WORK})
        ORDER BY role, full_name`,
@@ -341,7 +526,7 @@ export async function assignableUsers(user: User): Promise<User[]> {
      WHERE is_active = 1 AND role NOT IN (${TAKES_NO_WORK})
        AND (id = ?
             OR manager_id = ?
-            OR role IN ('KLASTER_RAHBARI','BOLIM_RAHBARI','AI_LAB','LOYIHA_RAHBARI'))
+            OR role IN ('KOORDINATOR','KLASTER_RAHBARI','BOLIM_RAHBARI','AI_LAB','LOYIHA_RAHBARI'))
      ORDER BY CASE WHEN id = ? THEN 0 WHEN manager_id = ? THEN 1 ELSE 2 END,
               role, full_name`,
     user.id,

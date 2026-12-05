@@ -801,6 +801,13 @@ const uz = {
   /* --- Faylni yozuvdan olib tashlash --------------------------------- */
 
   "thread.detachFile": "Faylni olib tashlash",
+  // Management coordinator
+  "role.KOORDINATOR": "Boshqaruv koordinatori",
+  "perm.col.KOORD": "Koordinator",
+  "event.QAYTA_OCHILDI": "Qayta ochildi",
+  "event.QAYTA_TAYINLANDI": "Boshqa xodimga o'tkazildi",
+  "event.TAHRIRLANDI": "Shartlari o'zgartirildi",
+  "event.MUDDAT_OZGARDI": "Muddat o'zgartirildi",
 };
 
 export default uz;

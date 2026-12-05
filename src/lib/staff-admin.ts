@@ -370,3 +370,80 @@ export async function deleteStaffAccount(
   publish(targetId);
   return OK;
 }
+
+/**
+ * Appointing a management coordinator, or standing one down — the
+ * administration panel's "Coordinators" block.
+ *
+ * Only the role changes. Everything else on the card (department, manager,
+ * position, contacts, scope) is read back from the row and passed through
+ * `updateStaffAccount`, so the same rules hold as for the edit form and
+ * nothing is wiped by an action that was only meant to change one field.
+ *
+ * Refused:
+ *  - the chairman (`IS_RAIS`) — he already oversees everything, and the
+ *    platform must keep one;
+ *  - anyone outside the Assembly (`EXTERNAL`) — they take no work and belong
+ *    to no department;
+ *  - an inactive account (`NOT_FOUND`) — switch it on first;
+ *  - appointing a coordinator again (`ALREADY`), or standing down someone
+ *    who is not one (`NOT_COORDINATOR`).
+ * Standing down needs the role to return to. The panel suggests the least
+ * privileged one; the administrator chooses.
+ */
+export async function setCoordinator(
+  targetId: number,
+  body: Record<string, unknown>,
+): Promise<StaffWrite> {
+  const target = await get<{
+    full_name: string;
+    role: Role;
+    department: string | null;
+    manager_id: number | null;
+    position: string | null;
+    phone: string | null;
+    email: string | null;
+    klaster_id: number | null;
+    uyushma_id: number | null;
+  }>(
+    `SELECT full_name, role, department, manager_id, position, phone, email,
+            klaster_id, uyushma_id
+       FROM users WHERE id = ? AND is_active = 1`,
+    targetId,
+  );
+  if (!target) return fail(404, "NOT_FOUND");
+
+  const appoint = body.appoint === true;
+  let role: Role;
+  if (appoint) {
+    if (target.role === "RAIS") return fail(400, "IS_RAIS");
+    if (isExternal(target.role)) return fail(400, "EXTERNAL");
+    if (target.role === "KOORDINATOR") return fail(400, "ALREADY");
+    role = "KOORDINATOR";
+  } else {
+    if (target.role !== "KOORDINATOR") return fail(400, "NOT_COORDINATOR");
+    const back = oneOf(body.role, ROLES, "ISHCHI");
+    // Standing down into the chairman's chair or outside the Assembly is not
+    // "standing down" — those go through the full edit form.
+    if (back === "KOORDINATOR" || back === "RAIS" || isExternal(back))
+      return fail(400, "BAD_ROLE");
+    role = back;
+  }
+
+  return await updateStaffAccount(
+    targetId,
+    {
+      action: "update",
+      fullName: target.full_name,
+      role,
+      department: target.department,
+      managerId: target.manager_id,
+      position: target.position,
+      phone: target.phone,
+      email: target.email,
+      klasterId: target.klaster_id,
+      uyushmaId: target.uyushma_id,
+    },
+    null,
+  );
+}

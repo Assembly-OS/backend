@@ -1,5 +1,5 @@
 import { get } from "./pg";
-import { seesEverything } from "./oversight";
+import { overseesWork } from "./oversight";
 import { projectRights } from "./project-visibility";
 import { isExternal, type User } from "./types";
 
@@ -41,7 +41,7 @@ export async function canSeeTask(
     taskId,
   );
   if (!row) return null;
-  if (seesEverything(user) || row.involved) return true;
+  if (overseesWork(user) || row.involved) return true;
   if (row.loyiha_id === null || isExternal(user.role)) return false;
   return (await projectRights(user, row.loyiha_id)) !== null;
 }

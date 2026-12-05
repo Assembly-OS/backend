@@ -1,5 +1,6 @@
 export type Role =
   | "RAIS"
+  | "KOORDINATOR"
   | "KLASTER_RAHBARI"
   | "BOLIM_RAHBARI"
   | "LOYIHA_RAHBARI"
@@ -28,6 +29,7 @@ export type Locale = "uz" | "uzc" | "ru" | "en";
 // role picker lists them in.
 export const ROLES: Role[] = [
   "RAIS",
+  "KOORDINATOR",
   "KLASTER_RAHBARI",
   "BOLIM_RAHBARI",
   "LOYIHA_RAHBARI",
@@ -261,6 +263,7 @@ export interface Message {
  */
 export const MANAGER_ROLES: Role[] = [
   "RAIS",
+  "KOORDINATOR",
   "KLASTER_RAHBARI",
   "LOYIHA_RAHBARI",
   "BOLIM_RAHBARI",
