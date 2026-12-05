@@ -803,6 +803,13 @@ const uzc: Dictionary = {
   /* --- Faylni yozuvdan olib tashlash --------------------------------- */
 
   "thread.detachFile": "Файлни олиб ташлаш",
+  // Management coordinator
+  "role.KOORDINATOR": "Бошқарув координатори",
+  "perm.col.KOORD": "Координатор",
+  "event.QAYTA_OCHILDI": "Қайта очилди",
+  "event.QAYTA_TAYINLANDI": "Бошқа ходимга ўтказилди",
+  "event.TAHRIRLANDI": "Шартлари ўзгартирилди",
+  "event.MUDDAT_OZGARDI": "Муддат ўзгартирилди",
 };
 
 export default uzc;

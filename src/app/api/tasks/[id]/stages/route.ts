@@ -3,7 +3,7 @@ import { get } from "@/lib/pg";
 import { currentUser } from "@/lib/session";
 import { hasAdminSession } from "@/lib/admin-auth";
 import { taskStages } from "@/lib/queries";
-import { seesEverything } from "@/lib/oversight";
+import { overseesWork } from "@/lib/oversight";
 import { id as parseId } from "@/lib/validate";
 
 /**
@@ -43,7 +43,7 @@ export async function GET(
 
   const stages = await taskStages(taskId);
 
-  if (user && !seesEverything(user)) {
+  if (user && !overseesWork(user)) {
     const allowed =
       task.from_user_id === user.id ||
       task.reviewer_user_id === user.id ||

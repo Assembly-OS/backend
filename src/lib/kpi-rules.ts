@@ -70,6 +70,8 @@ export interface KpiSettings {
 /** TZ 5.2, row by row; roles the table does not name take the nearest row. */
 const RATIOS: Record<Role, Ratio> = {
   RAIS: { action: 50, result: 50 },
+  // Scored as the assistant is — he is a department head on paper.
+  KOORDINATOR: { action: 50, result: 50 },
   KLASTER_RAHBARI: { action: 30, result: 70 },
   BOLIM_RAHBARI: { action: 50, result: 50 },
   LOYIHA_RAHBARI: { action: 40, result: 60 },
@@ -87,6 +89,7 @@ const RATIOS: Record<Role, Ratio> = {
  */
 const TARGETS: Record<Role, Targets> = {
   RAIS: { agreements: 0, obligations: 0, partners: 0, phases: 0, contracts: 0 },
+  KOORDINATOR: { agreements: 1, obligations: 3, partners: 2, phases: 0, contracts: 0 },
   KLASTER_RAHBARI: { agreements: 2, obligations: 0, partners: 2, phases: 2, contracts: 1 },
   BOLIM_RAHBARI: { agreements: 1, obligations: 3, partners: 2, phases: 0, contracts: 0 },
   LOYIHA_RAHBARI: { agreements: 1, obligations: 2, partners: 1, phases: 1, contracts: 0 },

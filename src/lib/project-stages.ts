@@ -1,6 +1,6 @@
 import { actingAs } from "./archive";
 import { notify } from "./notifications";
-import { seesEverything } from "./oversight";
+import { overseesWork } from "./oversight";
 import { all, get, now, run, tx } from "./pg";
 import type { User } from "./types";
 import { str } from "./validate";
@@ -169,7 +169,7 @@ async function helpRecipients(projectId: number, actorId: number): Promise<numbe
   );
   if (named.length) return [...new Set(named)];
   const everyone = await all<User>("SELECT * FROM users WHERE is_active = 1");
-  return everyone.filter((u) => seesEverything(u) && u.id !== actorId).map((u) => u.id);
+  return everyone.filter((u) => overseesWork(u) && u.id !== actorId).map((u) => u.id);
 }
 
 /**

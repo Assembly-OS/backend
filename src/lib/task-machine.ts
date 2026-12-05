@@ -11,7 +11,8 @@ export type TaskAction =
   | "start"
   | "submit"
   | "approve"
-  | "return";
+  | "return"
+  | "reopen";
 
 /** action -> allowed source statuses, resulting status, and who may do it. */
 export const TASK_RULES: Record<
@@ -32,6 +33,10 @@ export const TASK_RULES: Record<
   },
   approve: { from: ["TEKSHIRUVDA"], to: "BAJARILDI", actor: "author" },
   return: { from: ["TEKSHIRUVDA"], to: "QAYTARILDI", actor: "author" },
+  // Accepted work turned out not to be finished. It goes back to whoever did
+  // it as returned work — the same state a return leaves, so the assignee's
+  // buttons, the counters and the reports all already know what it means.
+  reopen: { from: ["BAJARILDI"], to: "QAYTARILDI", actor: "author" },
 };
 
 /** action -> the audit-log event code recorded in task_events. */
@@ -42,6 +47,7 @@ export const TASK_EVENT: Record<TaskAction, string> = {
   submit: "TOPSHIRILDI",
   approve: "TASDIQLANDI",
   return: "QAYTARILDI",
+  reopen: "QAYTA_OCHILDI",
 };
 
 /** The task fields the machine needs — a subset, so tests can build tiny fakes. */
@@ -106,6 +112,7 @@ export const TEXT_REQUIRED: Partial<Record<TaskAction, MissingText>> = {
   submit: "RESULT_REQUIRED",
   reject: "REASON_REQUIRED",
   return: "REASON_REQUIRED",
+  reopen: "REASON_REQUIRED",
 };
 
 /** The error to refuse with when `action` needs text and `text` is blank. */

@@ -13,5 +13,11 @@ import type { User } from "@/lib/types";
  * this person assign to.
  */
 export function canSubmitToAi(user: User): boolean {
-  return user.role === "RAIS" || user.role === "BOLIM_RAHBARI";
+  // The management coordinator hands out work across the Assembly, as the
+  // assistant does; the agents' drafts are still limited to her assignable list.
+  return (
+    user.role === "RAIS" ||
+    user.role === "BOLIM_RAHBARI" ||
+    user.role === "KOORDINATOR"
+  );
 }

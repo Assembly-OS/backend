@@ -1,6 +1,6 @@
 import { all, get, now, run } from "./pg";
 import { notifyBot } from "./notify-bot";
-import { silentSince, silentSql } from "./metrics";
+import { overdueSql, silentSince, silentSql } from "./metrics";
 
 /**
  * Notifications — the bell, and what rings it.
@@ -219,6 +219,7 @@ export async function sweepReminders(): Promise<number> {
     fired +
     (await sweepKelishuvTerms()) +
     (await sweepSilentTasks()) +
+    (await sweepOverdueTasks()) +
     (await sweepStuckPartners()) +
     (await sweepExpiredProposals()) +
     (await sweepReportCache())
@@ -454,6 +455,171 @@ async function sweepKelishuvTerms(): Promise<number> {
       push: true,
     });
     if (sent) fired++;
+  }
+  return fired;
+}
+
+/* ------------------------------------------------------------------ */
+/* What happens to an assignment                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The moments in an assignment's life that somebody else has to hear about,
+ * not just see if they happen to have the page open: the author when work is
+ * handed in or finished, the holder when it comes back, is reopened, is moved
+ * to someone else, or has its terms changed.
+ */
+export type TaskEventVerb =
+  | "submitted"
+  | "approved"
+  | "returned"
+  | "reopened"
+  | "edited"
+  | "reassignedTo"
+  | "reassignedFrom";
+
+const TASK_EVENT_LABELS: Record<string, Record<TaskEventVerb, string>> = {
+  uz: {
+    submitted: "Natija topshirildi",
+    approved: "Topshiriq tasdiqlandi",
+    returned: "Qayta ishlashga qaytarildi",
+    reopened: "Topshiriq qayta ochildi",
+    edited: "Topshiriq shartlari o'zgardi",
+    reassignedTo: "Topshiriq sizga o'tkazildi",
+    reassignedFrom: "Topshiriq boshqa xodimga o'tkazildi",
+  },
+  uzc: {
+    submitted: "Натижа топширилди",
+    approved: "Топшириқ тасдиқланди",
+    returned: "Қайта ишлашга қайтарилди",
+    reopened: "Топшириқ қайта очилди",
+    edited: "Топшириқ шартлари ўзгарди",
+    reassignedTo: "Топшириқ сизга ўтказилди",
+    reassignedFrom: "Топшириқ бошқа ходимга ўтказилди",
+  },
+  ru: {
+    submitted: "Результат сдан",
+    approved: "Поручение принято",
+    returned: "Возвращено на доработку",
+    reopened: "Поручение открыто заново",
+    edited: "Условия поручения изменены",
+    reassignedTo: "Поручение передано вам",
+    reassignedFrom: "Поручение передано другому сотруднику",
+  },
+  en: {
+    submitted: "Result handed in",
+    approved: "Assignment approved",
+    returned: "Returned for rework",
+    reopened: "Assignment reopened",
+    edited: "Assignment terms changed",
+    reassignedTo: "Assignment passed to you",
+    reassignedFrom: "Assignment passed to someone else",
+  },
+};
+
+/** Where each verb sends its reader: the author's desk or the holder's. */
+const TASK_EVENT_HREF: Record<TaskEventVerb, string> = {
+  submitted: "/tasks/review",
+  approved: "/tasks/execute",
+  returned: "/tasks/execute",
+  reopened: "/tasks/execute",
+  edited: "/tasks/execute",
+  reassignedTo: "/tasks/inbox",
+  reassignedFrom: "/tasks/execute",
+};
+
+/**
+ * One notice about one event. Keyed on the `task_events` row, so a task
+ * returned twice rings twice — and a retried request does not ring again.
+ */
+export async function notifyTaskEvent(input: {
+  userId: number;
+  verb: TaskEventVerb;
+  task: { id: number; code: string; title: string };
+  actorName: string;
+  /** The reason, the result or the change, when there is one. */
+  detail?: string | null;
+  eventId: number;
+}): Promise<boolean> {
+  const labels = TASK_EVENT_LABELS[await langOf(input.userId)] ?? TASK_EVENT_LABELS.uz;
+  return await notify({
+    userId: input.userId,
+    kind: "task",
+    title: `${labels[input.verb]} · ${input.task.code}`,
+    body: [`${input.task.title} — ${input.actorName}`, input.detail?.trim()]
+      .filter(Boolean)
+      .join("\n"),
+    href: TASK_EVENT_HREF[input.verb],
+    entity: `task-${input.verb}:${input.task.id}`,
+    entityId: input.eventId,
+    // Handing in and approving are the steady rhythm of the day; the rest
+    // change what somebody has to do next, and go to Telegram too.
+    push: input.verb !== "approved",
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Deadlines passed                                                    */
+/* ------------------------------------------------------------------ */
+
+const OVERDUE_LABELS: Record<string, string> = {
+  uz: "Topshiriq muddati o'tdi",
+  uzc: "Топшириқ муддати ўтди",
+  ru: "Срок поручения истёк",
+  en: "An assignment is overdue",
+};
+
+/**
+ * Tells the holder and the author, once, when an assignment passes its
+ * deadline still open — counted by the same `overdueSql` the dashboards use.
+ * Keyed on the deadline itself, so moving the deadline and missing it again
+ * rings again, and nothing else does.
+ */
+/**
+ * Only deadlines missed in the last few days ring. Without this the first run
+ * after release would announce every assignment ever left late — a backlog the
+ * overdue page already shows, delivered as a burst of Telegram messages.
+ */
+function recentCutoff(): string {
+  const day = new Date(`${now().slice(0, 10)}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - 3);
+  return day.toISOString().slice(0, 10);
+}
+
+async function sweepOverdueTasks(): Promise<number> {
+  const rows = await all<{
+    id: number;
+    code: string;
+    title: string;
+    deadline: string;
+    from_user_id: number;
+    to_user_id: number;
+  }>(
+    `SELECT id, code, title, deadline, from_user_id, to_user_id
+       FROM tasks
+      WHERE ${overdueSql()} AND deadline >= ?
+      ORDER BY id
+      LIMIT 200`,
+    now().slice(0, 10),
+    recentCutoff(),
+  );
+
+  let fired = 0;
+  for (const row of rows) {
+    for (const userId of new Set([row.to_user_id, row.from_user_id])) {
+      const label = OVERDUE_LABELS[await langOf(userId)] ?? OVERDUE_LABELS.uz;
+      const sent = await notify({
+        userId,
+        kind: "task",
+        title: `${label} · ${row.code}`,
+        body: `${row.title} · ${row.deadline}`,
+        href: "/tasks/overdue",
+        entity: `task_overdue:${row.deadline}`,
+        entityId: row.id,
+        push: true,
+      });
+      if (sent) fired++;
+    }
   }
   return fired;
 }

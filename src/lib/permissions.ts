@@ -18,6 +18,7 @@ import type { Role, User } from "./types";
 /** The table's columns. A role maps onto one of them, see `columnOf`. */
 export const COLUMNS = [
   "RAIS",
+  "KOORD",
   "BOLIM",
   "KLASTER",
   "LOYIHA",
@@ -64,6 +65,7 @@ export type Capability = (typeof CAPABILITIES)[number];
 export const PERMISSIONS: Record<Capability, Record<Column, Reach>> = {
   viewProjects: {
     RAIS: "yes",
+    KOORD: "yes",
     BOLIM: "department",
     KLASTER: "cluster",
     LOYIHA: "own",
@@ -73,6 +75,7 @@ export const PERMISSIONS: Record<Capability, Record<Column, Reach>> = {
   },
   editPassport: {
     RAIS: "yes",
+    KOORD: "yes",
     BOLIM: "yes",
     KLASTER: "yes",
     LOYIHA: "own",
@@ -82,6 +85,7 @@ export const PERMISSIONS: Record<Capability, Record<Column, Reach>> = {
   },
   enterStageStatus: {
     RAIS: "yes",
+    KOORD: "yes",
     BOLIM: "yes",
     KLASTER: "yes",
     LOYIHA: "yes",
@@ -91,6 +95,7 @@ export const PERMISSIONS: Record<Capability, Record<Column, Reach>> = {
   },
   createMeeting: {
     RAIS: "yes",
+    KOORD: "yes",
     BOLIM: "yes",
     KLASTER: "yes",
     LOYIHA: "yes",
@@ -100,6 +105,7 @@ export const PERMISSIONS: Record<Capability, Record<Column, Reach>> = {
   },
   createKelishuv: {
     RAIS: "yes",
+    KOORD: "yes",
     BOLIM: "yes",
     KLASTER: "yes",
     LOYIHA: "own",
@@ -109,6 +115,7 @@ export const PERMISSIONS: Record<Capability, Record<Column, Reach>> = {
   },
   assignTasks: {
     RAIS: "yes",
+    KOORD: "yes",
     BOLIM: "yes",
     KLASTER: "yes",
     LOYIHA: "team",
@@ -118,6 +125,7 @@ export const PERMISSIONS: Record<Capability, Record<Column, Reach>> = {
   },
   viewOthersKpi: {
     RAIS: "yes",
+    KOORD: "yes",
     BOLIM: "department",
     KLASTER: "cluster",
     LOYIHA: "team",
@@ -127,6 +135,7 @@ export const PERMISSIONS: Record<Capability, Record<Column, Reach>> = {
   },
   globalAi: {
     RAIS: "yes",
+    KOORD: "yes",
     BOLIM: "grant",
     KLASTER: "cluster",
     LOYIHA: "no",
@@ -136,6 +145,7 @@ export const PERMISSIONS: Record<Capability, Record<Column, Reach>> = {
   },
   ownAi: {
     RAIS: "yes",
+    KOORD: "yes",
     BOLIM: "yes",
     KLASTER: "yes",
     LOYIHA: "yes",
@@ -145,6 +155,9 @@ export const PERMISSIONS: Record<Capability, Record<Column, Reach>> = {
   },
   manageStaff: {
     RAIS: "yes",
+    // The coordinator places and checks work; issuing logins and passwords is
+    // security administration and stays with the chairman's side.
+    KOORD: "no",
     BOLIM: "no",
     KLASTER: "no",
     LOYIHA: "no",
@@ -165,6 +178,7 @@ export const PERMISSIONS: Record<Capability, Record<Column, Reach>> = {
  */
 const ROLE_COLUMN: Record<Role, Column> = {
   RAIS: "RAIS",
+  KOORDINATOR: "KOORD",
   KLASTER_RAHBARI: "KLASTER",
   BOLIM_RAHBARI: "BOLIM",
   AI_LAB: "BOLIM",
@@ -198,6 +212,24 @@ export function isAssistant(user: Pick<User, "login">): boolean {
 /** The chairman's own view of the Assembly, and his assistant's. */
 export function seesEverything(user: Pick<User, "role" | "login">): boolean {
   return user.role === "RAIS" || isAssistant(user);
+}
+
+/**
+ * Who oversees the Assembly's work as a whole: the chairman's side
+ * (`seesEverything`) and the management coordinator.
+ *
+ * The coordinator is the assistant's authority over work, given as a role
+ * rather than a login: she places assignments anywhere in the Assembly, reads
+ * any of them, and watches every department's progress. What she does not get
+ * is what `seesEverything` alone still guards — staff administration, the
+ * platform's settings and the CRM's admin rights. Those are the system's, not
+ * the work's, and they stay with the chairman and his assistant.
+ *
+ * Call sites about tasks and the organisation's figures read this; call sites
+ * about administering the platform read `seesEverything`.
+ */
+export function overseesWork(user: Pick<User, "role" | "login">): boolean {
+  return seesEverything(user) || user.role === "KOORDINATOR";
 }
 
 /**

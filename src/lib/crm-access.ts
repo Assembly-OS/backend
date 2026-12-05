@@ -35,6 +35,9 @@ export function crmRole(user: CrmUser): CrmRole {
   if (seesEverything(user)) return "admin";
   if (isExternal(user.role)) return "outside";
   if (
+    // The coordinator works the CRM as a manager; its admin rights (deleting,
+    // settings) stay with the chairman's side.
+    user.role === "KOORDINATOR" ||
     user.role === "BOLIM_RAHBARI" ||
     user.role === "LOYIHA_RAHBARI" ||
     user.role === "KLASTER_RAHBARI"

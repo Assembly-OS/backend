@@ -1,4 +1,4 @@
-import { seesEverything } from "./permissions";
+import { overseesWork, seesEverything } from "./permissions";
 import type { User } from "./types";
 
 /**
@@ -26,7 +26,7 @@ import type { User } from "./types";
  */
 // The list itself lives in `permissions.ts`, beside the table it selects a
 // column of, so the table's tests can load it; everyone else imports it here.
-export { isAssistant, seesEverything } from "./permissions";
+export { isAssistant, overseesWork, seesEverything } from "./permissions";
 
 /**
  * Whose finished work a manager may open from the report, task by task.
@@ -42,7 +42,7 @@ export function seesWorkOf(
   person: Pick<User, "id" | "manager_id">,
 ): boolean {
   return (
-    seesEverything(viewer) ||
+    overseesWork(viewer) ||
     viewer.id === person.id ||
     person.manager_id === viewer.id
   );
@@ -61,6 +61,9 @@ export function seesWorkOf(
  * sites read as what they permit, and if issuing credentials ever needs a
  * narrower list than seeing the figures, this is the seam to narrow.
  */
+// Deliberately `seesEverything` and not `overseesWork`: the management
+// coordinator places and checks work across the Assembly but does not issue
+// credentials (`permissions.ts`, column KOORD, row manageStaff).
 export function canManageStaff(user: User): boolean {
   return seesEverything(user);
 }
