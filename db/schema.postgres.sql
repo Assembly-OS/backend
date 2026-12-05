@@ -1709,3 +1709,26 @@ BEGIN
   END LOOP;
 END;
 $$;
+
+-- One assignment sent to several departments at once: each copy is an
+-- ordinary task (so every counter keeps meaning one task, one holder), and
+-- the group only ties them together for "3 of 4 departments done". Never a
+-- task row itself — a parent in `tasks` would be counted by every query that
+-- reads it.
+CREATE TABLE IF NOT EXISTS task_groups (
+  id           INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  title        TEXT NOT NULL,
+  from_user_id INTEGER NOT NULL REFERENCES users(id),
+  created_at   TEXT NOT NULL DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_id INTEGER REFERENCES task_groups(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_tasks_group ON tasks(group_id) WHERE group_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_task_groups_author ON task_groups(from_user_id, id DESC);
+
+DO $$
+BEGIN
+  EXECUTE 'DROP TRIGGER IF EXISTS audit_on_write ON task_groups';
+  EXECUTE 'CREATE TRIGGER audit_on_write AFTER INSERT OR UPDATE OR DELETE ON task_groups '
+          'FOR EACH ROW EXECUTE FUNCTION audit_row()';
+END;
+$$;
