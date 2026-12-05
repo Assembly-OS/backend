@@ -1,5 +1,5 @@
 import { all, get, insert, now, run } from "@/lib/pg";
-import { notifyBot } from "@/lib/notify-bot";
+import { clip, notifyBot, tg } from "@/lib/notify-bot";
 import { priorityRefusal, priorityRoom } from "@/lib/priority-limits";
 import type { Priority } from "@/lib/types";
 import { analyze, type Finding } from "./analyzers";
@@ -380,7 +380,7 @@ export async function decideProposal(
       if (Number.isInteger(target) && target > 0) {
         notifyBot(
           target,
-          `🤖 <b>${proposal.title}</b>\n${proposal.body.split("\n\n")[0]}`,
+          clip(tg`🤖 <b>${proposal.title}</b>\n${proposal.body.split("\n\n")[0]}`),
         );
         result = `xabar yuborildi (pid ${target})`;
       } else {

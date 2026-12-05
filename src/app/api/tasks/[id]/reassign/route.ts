@@ -59,6 +59,9 @@ export async function POST(
     return NextResponse.json({ error: "BAD_STATE" }, { status: 409 });
   if (toUserId === task.to_user_id)
     return NextResponse.json({ error: "SAME_PERSON" }, { status: 400 });
+  // Nobody checks their own work: the turn cannot go to whoever reviews it.
+  if (toUserId === task.reviewer_user_id)
+    return NextResponse.json({ error: "SELF_REVIEW" }, { status: 400 });
 
   const allowed = (await assignableUsers(user)).some((u) => u.id === toUserId);
   if (!allowed) return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });

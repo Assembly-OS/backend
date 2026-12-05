@@ -1,5 +1,5 @@
 import { all, get, now, run } from "./pg";
-import { notifyBot } from "./notify-bot";
+import { clip, notifyBot, tg } from "./notify-bot";
 import { overdueSql, silentSince, silentSql } from "./metrics";
 
 /**
@@ -82,7 +82,7 @@ export async function notify(input: NotifyInput): Promise<boolean> {
   if (input.push) {
     notifyBot(
       input.userId,
-      `🔔 <b>${input.title}</b>${input.body ? `\n${input.body}` : ""}`.slice(0, 3800),
+      clip(tg`🔔 <b>${input.title}</b>` + (input.body ? tg`\n${input.body}` : "")),
     );
   }
   return true;

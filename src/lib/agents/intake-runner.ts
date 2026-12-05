@@ -6,7 +6,7 @@ import { projectScope, type Viewer } from "../project-visibility";
 import type { RecordPayload } from "./records";
 import { autoApprovable } from "../signal-rules";
 import { aiSettings } from "../settings";
-import { notifyBot } from "@/lib/notify-bot";
+import { clip, notifyBot, tg } from "@/lib/notify-bot";
 import { assignableUsers } from "@/lib/queries";
 import { projectOptions } from "@/lib/project-visibility";
 import { createAssignment } from "@/lib/assignments";
@@ -841,7 +841,7 @@ export async function runMeetingIntake(
       recipient.id,
       // Telegram rejects a message over 4096 characters outright, and a brief
       // that long has already failed at being a brief.
-      `🤖 <b>${title}</b>\n${theirs.trim()}`.slice(0, 3800),
+      clip(tg`🤖 <b>${title}</b>\n${theirs.trim()}`),
     );
     await markExecuted(proposalId, `xabar yuborildi: ${recipient.full_name}`);
   }

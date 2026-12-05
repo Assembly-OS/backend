@@ -16,6 +16,7 @@ import type {
   QueuedTaskRow,
   Role,
   TaskRow,
+  TaskStatus,
   TaskStage,
   User,
 } from "./types";
@@ -202,6 +203,82 @@ export async function orgTasks(
     ...params,
   );
   return { rows, total: Number(total?.n ?? 0) };
+}
+
+/** One copy of a multi-department assignment, as its group shows it. */
+export interface TaskGroupMember {
+  task_id: number;
+  code: string;
+  department: string | null;
+  to_name: string;
+  status: TaskStatus;
+  overdue: boolean;
+}
+
+/** An assignment sent to several recipients, with its copies' progress. */
+export interface TaskGroupProgress {
+  id: number;
+  title: string;
+  created_at: string;
+  from_name: string;
+  total: number;
+  done: number;
+  members: TaskGroupMember[];
+}
+
+/** Groups shown at a time — the latest ones; older groups are in the lists. */
+export const GROUP_LIMIT = 8;
+
+/**
+ * "3 of 4 departments done": the latest assignments sent to several
+ * recipients, each with the state of every copy. `authorId` narrows to one
+ * author's groups (the assign page); without it, the whole Assembly's (the
+ * overview, which the caller has already gated on `overseesWork`).
+ *
+ * The copies are ordinary tasks, so "done" is the same `doneSql` every
+ * counter uses; a group whose copies were all withdrawn is not shown.
+ */
+export async function taskGroups(authorId?: number): Promise<TaskGroupProgress[]> {
+  const groups = await all<{ id: number; title: string; created_at: string; from_name: string }>(
+    `SELECT g.id, g.title, g.created_at, u.full_name AS from_name
+       FROM task_groups g JOIN users u ON u.id = g.from_user_id
+      WHERE EXISTS (SELECT 1 FROM tasks t WHERE t.group_id = g.id)
+        ${authorId !== undefined ? "AND g.from_user_id = ?" : ""}
+      ORDER BY g.id DESC
+      LIMIT ${GROUP_LIMIT}`,
+    ...(authorId !== undefined ? [authorId] : []),
+  );
+  if (groups.length === 0) return [];
+
+  const ids = groups.map((group) => group.id);
+  const members = await all<TaskGroupMember & { group_id: number; done: boolean }>(
+    `SELECT t.group_id, t.id AS task_id, t.code, t.to_department AS department,
+            u.full_name AS to_name, t.status,
+            (${overdueSql("t")}) AS overdue,
+            (${doneSql("t")}) AS done
+       FROM tasks t JOIN users u ON u.id = t.to_user_id
+      WHERE t.group_id IN (${ids.map(() => "?").join(",")})
+      ORDER BY t.to_department NULLS LAST, t.id`,
+    todayUtc(),
+    ...ids,
+  );
+
+  return groups.map((group) => {
+    const mine = members.filter((member) => member.group_id === group.id);
+    return {
+      ...group,
+      total: mine.length,
+      done: mine.filter((member) => member.done).length,
+      members: mine.map(({ task_id, code, department, to_name, status, overdue }) => ({
+        task_id,
+        code,
+        department,
+        to_name,
+        status,
+        overdue,
+      })),
+    };
+  });
 }
 
 /** One person's load, for the organisation overview. */

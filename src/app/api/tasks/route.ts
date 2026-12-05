@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { get, now, tx } from "@/lib/pg";
 import { currentUser } from "@/lib/session";
 import { publish } from "@/lib/events";
-import { notifyBot } from "@/lib/notify-bot";
+import { notifyBot, tg } from "@/lib/notify-bot";
+import { check, recordFailure } from "@/lib/rate-limit";
 import { assignableUsers } from "@/lib/queries";
 import { priorityRefusal, priorityRoom } from "@/lib/priority-limits";
 import { attach, projectRights } from "@/lib/project-visibility";
@@ -12,6 +13,7 @@ import {
   REPORT_RHYTHMS,
   TASK_KINDS,
   TASK_SCOPES,
+  isManager,
   type User,
 } from "@/lib/types";
 import { remember } from "@/lib/knowledge/sources";
@@ -56,6 +58,10 @@ function readChain(
   }
   return chain;
 }
+
+/** Copies one author may fan out within the window (see the POST). */
+const FANOUT_LIMIT = 40;
+const FANOUT_WINDOW_MS = 10 * 60 * 1000;
 
 /** Most recipients one request may fan out to: every department head and then
  *  some, without turning a typo into a hundred assignments. */
@@ -167,37 +173,82 @@ export async function POST(request: Request) {
       : null;
   const targetUnit = targetValue !== null ? str(body.targetUnit, 40) : null;
 
-  // `reviewNext` on the last stage is ignored — there is no next person, so
-  // the author approves, as they always did.
+  // Delegated review: the author may name who checks the result instead of
+  // themselves — another head, the coordinator. It is the author's own
+  // decision, per task; nobody gains the right to approve work in general.
+  const reviewerId = body.reviewerId == null || body.reviewerId === "" ? null : id(body.reviewerId);
+  let delegate: number | null = null;
+  if (reviewerId !== null && reviewerId !== user.id) {
+    const reviewer = await get<User>(
+      "SELECT * FROM users WHERE id = ? AND is_active = 1",
+      reviewerId,
+    );
+    if (!reviewer || !isManager(reviewer.role))
+      return NextResponse.json({ error: "BAD_REVIEWER" }, { status: 400 });
+    // Nobody checks their own work: not the person holding the last turn,
+    // nor any of the recipients of a fan-out.
+    if (chains.some((one) => one[one.length - 1].toUserId === reviewerId))
+      return NextResponse.json({ error: "SELF_REVIEW" }, { status: 400 });
+    delegate = reviewerId;
+  }
+
+  // A fan-out is the one request that turns into many messages. Bounded per
+  // author: 40 copies in ten minutes is a busy morning, not a flood.
+  const fanKey = `task-fanout:${user.id}`;
+  if (chains.length > 1) {
+    const budget = check(fanKey, FANOUT_LIMIT, FANOUT_WINDOW_MS);
+    if (budget.remaining < chains.length)
+      return NextResponse.json(
+        { error: "RATE_LIMITED", retryAfter: budget.retryAfter },
+        { status: 429 },
+      );
+  }
+
+  // `reviewNext` on the last stage is ignored — there is no next person — and
+  // the last stage is where a delegated reviewer sits instead of the author.
   const reviewerOf = (stages: StageInput[], index: number) =>
     stages[index].reviewNext && index + 1 < stages.length
       ? stages[index + 1].toUserId
-      : null;
+      : index === stages.length - 1
+        ? delegate
+        : null;
 
-  const created: { id: number; code: string }[] = [];
+  const assignees = new Map<number, User>();
   for (const chain of chains) {
-    const first = chain[0];
-    const assignee = (await get<User>(
-      "SELECT * FROM users WHERE id = ?",
-      first.toUserId,
-    ))!;
-    const seq =
-      Number(
-        (await get<{ c: number }>("SELECT COUNT(*) AS c FROM tasks"))?.c ?? 0,
-      ) + 1;
-    const code = `T-${String(seq).padStart(4, "0")}`;
-    const stamp = now();
+    const person = await get<User>("SELECT * FROM users WHERE id = ?", chain[0].toUserId);
+    assignees.set(chain[0].toUserId, person!);
+  }
 
-    // One transaction: a task whose stages did not land is a task nobody holds.
-    const taskId = await tx(async (q) => {
+  const stamp = now();
+  // One transaction for the whole request: a group with half its copies, or a
+  // task whose stages did not land, is worse than a clean refusal.
+  const created = await tx(async (q) => {
+    const groupId =
+      chains.length > 1
+        ? await q.insert(
+            "INSERT INTO task_groups (title, from_user_id, created_at) VALUES (?,?,?)",
+            title,
+            user.id,
+            stamp,
+          )
+        : null;
+
+    const out: { id: number; code: string; chain: StageInput[] }[] = [];
+    for (const chain of chains) {
+      const first = chain[0];
+      const assignee = assignees.get(first.toUserId)!;
+      const seq =
+        Number((await q.get<{ c: number }>("SELECT COUNT(*) AS c FROM tasks"))?.c ?? 0) + 1;
+      const code = `T-${String(seq).padStart(4, "0")}`;
+
       // RETURNING, not a read-back by code: `code` comes from a row count, so two
       // concurrent creates can share one, and the read-back could then find either.
       const newId = await q.insert(
         `INSERT INTO tasks (code, title, description, from_user_id, to_user_id, to_department,
                             priority, status, deadline, loyiha_id, uyushma_id, scope, created_at,
                             current_stage, stage_count, reviewer_user_id,
-                            kind, report_rhythm, target_value, target_unit)
-         VALUES (?,?,?,?,?,?,?,'YANGI',?,?,?,?,?,1,?,?,?,?,?,?)`,
+                            kind, report_rhythm, target_value, target_unit, group_id)
+         VALUES (?,?,?,?,?,?,?,'YANGI',?,?,?,?,?,1,?,?,?,?,?,?,?)`,
         code,
         title,
         description,
@@ -216,6 +267,7 @@ export async function POST(request: Request) {
         reportRhythm,
         targetValue,
         targetUnit,
+        groupId,
       );
 
       for (let i = 0; i < chain.length; i++) {
@@ -239,10 +291,15 @@ export async function POST(request: Request) {
         user.id,
         stamp,
       );
+      out.push({ id: newId, code, chain });
+    }
+    return out;
+  });
 
-      return newId;
-    });
+  if (chains.length > 1) for (let i = 0; i < chains.length; i++) recordFailure(fanKey);
 
+  // Everything below runs only once the whole request has landed.
+  for (const { id: taskId, code, chain } of created) {
     // Into the organisational memory, read in the background.
     void remember("task", taskId);
 
@@ -259,11 +316,9 @@ export async function POST(request: Request) {
     // Only the first person: the others get their bell when their turn actually
     // arrives, because three messages at once would read as three assignments.
     notifyBot(
-      first.toUserId,
-      `🔔 <b>Yangi topshiriq</b> ${code}\n${title}${deadline ? `\n⏰ ${deadline}` : ""}`,
+      chain[0].toUserId,
+      tg`🔔 <b>Yangi topshiriq</b> ${code}\n${title}` + (deadline ? tg`\n⏰ ${deadline}` : ""),
     );
-
-    created.push({ id: taskId, code });
   }
 
   return NextResponse.json({
@@ -271,6 +326,6 @@ export async function POST(request: Request) {
     id: created[0].id,
     code: created[0].code,
     stages: chains[0].length,
-    created,
+    created: created.map(({ id: taskId, code }) => ({ id: taskId, code })),
   });
 }

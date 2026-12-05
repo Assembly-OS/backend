@@ -153,6 +153,8 @@ export interface Task {
   /** Who approves the CURRENT stage. NULL = the author, as it always was. */
   reviewer_user_id: number | null;
   /** Deadline-bound or open-ended, TZ block 3.1. */
+  /** Set on each copy of an assignment sent to several recipients at once. */
+  group_id?: number | null;
   kind: TaskKind;
   /** How often open-ended work is reported on. NULL on deadline-bound work. */
   report_rhythm: ReportRhythm | null;

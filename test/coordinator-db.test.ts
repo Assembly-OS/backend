@@ -131,3 +131,27 @@ test("workload and the coordinator's desk count the same things", { skip }, asyn
   assert.equal(desk.pendingReview, 1);
   assert.equal(desk.overdue, 0);
 });
+
+test("a multi-department assignment reports how many copies are done", { skip }, async () => {
+  const L = await lib();
+  const stamp = L.pg.now();
+  const groupId = await L.pg.insert(
+    "INSERT INTO task_groups (title, from_user_id, created_at) VALUES ('Q1 plan', ?, ?)",
+    people.coord.id, stamp,
+  );
+  for (const [to, status] of [[people.grhead, "BAJARILDI"], [people.prhead, "BAJARILMOQDA"]] as const)
+    await L.pg.insert(
+      `INSERT INTO tasks (code, title, from_user_id, to_user_id, to_department, priority, status,
+                          deadline, created_at, current_stage, stage_count, kind, group_id)
+       VALUES (?, 'Q1 plan', ?, ?, ?, 'ORTA', ?, '2099-01-01', ?, 1, 1, 'MUDDATLI', ?)`,
+      `T-g${to.id}`, people.coord.id, to.id, to.department, status, stamp, groupId,
+    );
+  const [group] = await L.queries.taskGroups(people.coord.id);
+  assert.equal(group.title, "Q1 plan");
+  assert.equal(group.total, 2);
+  assert.equal(group.done, 1);
+  assert.deepEqual(group.members.map((m) => m.department), ["GR", "PR"]);
+  // Another author's view does not include it; the Assembly-wide one does.
+  assert.equal((await L.queries.taskGroups(people.grhead.id)).length, 0);
+  assert.equal((await L.queries.taskGroups()).length, 1);
+});

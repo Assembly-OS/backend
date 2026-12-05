@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { get, now, tx } from "@/lib/pg";
 import { currentUser } from "@/lib/session";
 import { publish } from "@/lib/events";
-import { notifyBot } from "@/lib/notify-bot";
+import { clip, notifyBot, tg } from "@/lib/notify-bot";
 import { notify, notifyTaskEvent, type TaskEventVerb } from "@/lib/notifications";
 import { authorizeTransition, missingText, STAGE_STARTED } from "@/lib/task-machine";
 import { MAX_BYTES, safeName, store } from "@/lib/uploads";
@@ -284,11 +284,13 @@ export async function POST(
     // previous one handed in.
     notifyBot(
       handover.toUserId,
-      `🔁 <b>Topshiriq sizga o'tdi</b> ${task.code}\n${task.title}\n` +
-        `Bosqich ${handover.position}/${task.stage_count}` +
-        (handover.prevName ? ` · oldingi: ${handover.prevName}` : "") +
-        (handover.prevResult ? `\n${handover.prevResult}` : "") +
-        (task.deadline ? `\n⏰ ${task.deadline}` : ""),
+      clip(
+        tg`🔁 <b>Topshiriq sizga o'tdi</b> ${task.code}\n${task.title}\n` +
+          tg`Bosqich ${handover.position}/${task.stage_count}` +
+          (handover.prevName ? tg` · oldingi: ${handover.prevName}` : "") +
+          (handover.prevResult ? tg`\n${handover.prevResult}` : "") +
+          (task.deadline ? tg`\n⏰ ${task.deadline}` : ""),
+      ),
     );
 
     return NextResponse.json({
